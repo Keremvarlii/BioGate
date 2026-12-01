@@ -23,7 +23,12 @@ class App {
         this.isRequestInFlight = false;
         this.otpSentForSession = false;
 
-        this.scanTimeoutMs = 12000;
+        // Kayıtsız kişi loglaması için oturum takip değişkenleri
+        this.lastFaceFrame = null;
+        this.lastFrame = null;
+        this.detectedFaceInSession = false;
+
+        this.scanTimeoutMs = 5000;
 
         this.bindEvents();
         this.setupCameraEvents();
@@ -77,6 +82,9 @@ class App {
     async startCamera() {
         this.setCameraMessage('Kamera açıldı, canlılık ve yüz taranıyor...', 'neutral');
         this.otpSentForSession = false;
+        this.lastFaceFrame = null;
+        this.lastFrame = null;
+        this.detectedFaceInSession = false;
 
         try {
             this.mediaStream = await navigator.mediaDevices.getUserMedia({
@@ -90,12 +98,27 @@ class App {
 
             this.scanTimer = setInterval(() => this.captureAndMatch(), 1500);
 
-            this.timeoutTimer = setTimeout(() => {
+            this.timeoutTimer = setTimeout(async () => {
+                const evidence = this.lastFaceFrame || this.lastFrame || null;
+                const reason = this.detectedFaceInSession ? 'unregistered_face' : 'no_face';
                 this.stopCamera("Yüzünüz tanımlanamadı", 'error');
+                await this.logUnrecognizedAttempt(evidence, reason);
             }, this.scanTimeoutMs);
         } catch (error) {
             console.error('Kamera açma hatası:', error);
             this.setCameraMessage('Kamera izni verilmedi veya cihaz bulunamadı.', 'error');
+        }
+    }
+
+    async logUnrecognizedAttempt(evidenceImage, reason) {
+        try {
+            await fetch('http://127.0.0.1:5001/api/logs/unrecognized', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ evidenceImage, reason })
+            });
+        } catch (err) {
+            console.error('Kayıtsız yüz log gönderim hatası:', err);
         }
     }
 
@@ -165,6 +188,7 @@ class App {
             const ctx = this.cameraCanvas.getContext('2d');
             ctx.drawImage(this.cameraVideo, 0, 0, this.cameraCanvas.width, this.cameraCanvas.height);
             const dataUrl = this.cameraCanvas.toDataURL('image/jpeg', 0.75);
+            this.lastFrame = dataUrl;
 
             const response = await fetch('http://127.0.0.1:5001/api/camera/match', {
                 method: 'POST',
@@ -184,6 +208,11 @@ class App {
             } else if (data.reason === 'suspended') {
                 this.stopCamera(data.message || 'Hesabınız askıya alınmış.', 'error');
             } else if (this.mediaStream) {
+                // Yüz algılandıysa ancak kayıtlı profillerle eşleşmediyse kanıt karesini sakla
+                if (data.reason !== 'no_face') {
+                    this.detectedFaceInSession = true;
+                    this.lastFaceFrame = dataUrl;
+                }
                 this.setCameraMessage(
                     data.reason === 'no_face'
                         ? 'Yüz aranıyor, kameraya bakın...'

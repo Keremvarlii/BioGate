@@ -66,6 +66,32 @@ app.post('/api/logs/spoof', async (req, res) => {
     }
 });
 
+// Kayıtsız / Tanınmayan Kişi Giriş Denemesi Loglama Ucu
+app.post('/api/logs/unrecognized', async (req, res) => {
+    try {
+        const { evidenceImage, reason } = req.body || {};
+
+        const eventType = reason === 'no_face'
+            ? 'Tanımsız Kamera Denemesi (Yüz Algılanamadı)'
+            : 'Kayıtsız Yüz Giriş Denemesi';
+
+        const newLog = await Log.create({
+            userId: null,
+            userName: 'Bilinmeyen Kişi (Kayıtsız)',
+            eventType: eventType,
+            status: 'warning',
+            statusText: 'Kayıtsız Yüz',
+            evidenceImage: evidenceImage || null
+        });
+
+        io.emit('new_log_created', newLog);
+        return res.status(201).json({ success: true, data: newLog });
+    } catch (err) {
+        console.error('Kayıtsız yüz log kayıt hatası:', err);
+        return res.status(500).json({ success: false, message: 'Kayıtsız yüz logu kaydedilemedi.' });
+    }
+});
+
 // Ana sayfa kamerasından gelen kareyi Python eşleştirme servisine (5002) iletir
 app.post('/api/camera/match', async (req, res) => {
     try {

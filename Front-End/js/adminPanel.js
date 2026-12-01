@@ -6,6 +6,17 @@ document.addEventListener('DOMContentLoaded', () => {
         refreshBtn.addEventListener('click', fetchLogs);
     }
 
+    // Sil butonları için event delegation
+    const tableBody = document.getElementById('log-table-body');
+    if (tableBody) {
+        tableBody.addEventListener('click', (e) => {
+            const deleteBtn = e.target.closest('button[data-action="delete-log"]');
+            if (deleteBtn) {
+                logSil(deleteBtn.dataset.id);
+            }
+        });
+    }
+
     setupAdminSocketListener();
 });
 
@@ -26,7 +37,7 @@ async function fetchLogs() {
 
     if (!token) return;
 
-    tableBody.innerHTML = '<tr><td colspan="5" style="text-align: center;">Loglar yükleniyor...</td></tr>';
+    tableBody.innerHTML = '<tr><td colspan="6" style="text-align: center;">Loglar yükleniyor...</td></tr>';
 
     try {
         const response = await fetch('http://127.0.0.1:5001/api/logs', {
@@ -43,11 +54,40 @@ async function fetchLogs() {
             renderLogs(data.data);
             updateStats(data.data);
         } else {
-            tableBody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: #ef4444;">${data.message}</td></tr>`;
+            tableBody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: #ef4444;">${data.message}</td></tr>`;
         }
     } catch (error) {
         console.error('Bağlantı hatası:', error);
-        tableBody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: #ef4444;">Sunucuya bağlanılamadı. Node.js sunucusunu kontrol edin.</td></tr>';
+        tableBody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #ef4444;">Sunucuya bağlanılamadı. Node.js sunucusunu kontrol edin.</td></tr>';
+    }
+}
+
+async function logSil(id) {
+    if (!id) return;
+    const onay = confirm('Bu log kaydını kalıcı olarak silmek istediğinize emin misiniz?');
+    if (!onay) return;
+
+    const token = localStorage.getItem('adminToken');
+    if (!token) return;
+
+    try {
+        const response = await fetch(`http://127.0.0.1:5001/api/logs/${id}`, {
+            method: 'DELETE',
+            headers: {
+                'Authorization': `Bearer ${token}`
+            }
+        });
+
+        const data = await response.json();
+
+        if (response.ok && data.success) {
+            fetchLogs();
+        } else {
+            alert('Silme işlemi başarısız: ' + (data.message || 'Bilinmeyen hata'));
+        }
+    } catch (error) {
+        console.error('Log silme hatası:', error);
+        alert('Sunucuyla iletişim kurulamadı.');
     }
 }
 
@@ -81,7 +121,7 @@ function renderLogs(logs) {
     tableBody.innerHTML = '';
 
     if (logs.length === 0) {
-        tableBody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: #9ca3af;">Henüz sistemde hiç kayıtlı log bulunmuyor.</td></tr>';
+        tableBody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #9ca3af;">Henüz sistemde hiç kayıtlı log bulunmuyor.</td></tr>';
         return;
     }
 
@@ -101,6 +141,9 @@ function renderLogs(logs) {
             <td>${log.eventType}</td>
             <td><span class="badge ${badgeClass}">${log.statusText}</span></td>
             <td>${log.evidenceImage ? '<a href="#" class="view-image-link">Görüntüyü İncele</a>' : '-'}</td>
+            <td>
+                <button type="button" class="action-btn text-danger" data-action="delete-log" data-id="${log._id}">Sil</button>
+            </td>
         `;
 
         if (log.evidenceImage) {
