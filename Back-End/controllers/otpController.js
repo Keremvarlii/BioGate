@@ -13,18 +13,30 @@ const transporter = nodemailer.createTransport({
     }
 });
 
-// 1. Şifre Üretme ve Gönderme İşlemi
+// 1. Şifre Üretme ve Gönderme İşlemi (Tekli veya Çoklu E-Posta Destekli)
 exports.sendOtp = async (req, res) => {
     try {
-        const { email } = req.body;
+        const { email, emails } = req.body;
 
-        if (!email) {
+        const rawList = Array.isArray(emails) && emails.length > 0
+            ? emails
+            : (email ? [email] : []);
+
+        const uniqueEmails = [...new Set(
+            rawList.map(e => String(e).toLowerCase().trim()).filter(Boolean)
+        )];
+
+        if (uniqueEmails.length === 0) {
             return res.status(400).json({ success: false, message: 'Lütfen e-posta adresi girin.' });
         }
 
-        const user = await User.findOne({ email: email.toLowerCase().trim() });
-        if (!user) {
-            return res.status(404).json({ success: false, message: 'Bu e-posta sistemde kayıtlı değil.' });
+        const users = await User.find({
+            email: { $in: uniqueEmails },
+            isActive: true
+        });
+
+        if (users.length === 0) {
+            return res.status(404).json({ success: false, message: 'Bu e-posta sistemde kayıtlı veya aktif değil.' });
         }
 
         // Acil durum kontrolü: Sistem kilitliyse şifre bile gönderme
@@ -34,17 +46,20 @@ exports.sendOtp = async (req, res) => {
         }
 
         const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+        const targetEmails = users.map(u => u.email);
 
-        await Otp.deleteMany({ email: user.email });
+        await Otp.deleteMany({ email: { $in: targetEmails } });
 
-        await Otp.create({
-            email: user.email,
-            otpCode: otpCode
-        });
+        await Otp.insertMany(
+            targetEmails.map(targetEmail => ({
+                email: targetEmail,
+                otpCode: otpCode
+            }))
+        );
 
         const mailOptions = {
             from: `"BioGate Güvenlik Sistemi" <${process.env.EMAIL_USER}>`,
-            to: user.email,
+            to: targetEmails.join(', '),
             subject: 'BioGate - Geçiş Doğrulama Kodunuz',
             html: `
                 <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
@@ -59,7 +74,12 @@ exports.sendOtp = async (req, res) => {
         };
 
         await transporter.sendMail(mailOptions);
-        res.status(200).json({ success: true, message: 'OTP e-posta adresinize gönderildi.' });
+
+        const successMsg = targetEmails.length > 1
+            ? `OTP kodu kayıtlı tüm adreslerinize (${targetEmails.join(', ')}) gönderildi.`
+            : 'OTP e-posta adresinize gönderildi.';
+
+        res.status(200).json({ success: true, message: successMsg, sentTo: targetEmails });
 
     } catch (error) {
         console.error('OTP Gönderme Hatası:', error);
@@ -79,10 +99,9 @@ exports.verifyOtp = async (req, res) => {
         const user = await User.findOne({ email: email.toLowerCase().trim() });
         const settings = await Setting.findOne();
 
-        // YENİ: Lockdown (Acil Durum) Kontrolü
+        // Lockdown (Acil Durum) Kontrolü
         if (settings && settings.isLockdown) {
             if (user) {
-                // Kilitliyken girmeye çalışanı kırmızı logla yakala
                 await Log.create({
                     userId: user._id,
                     userName: user.fullName,
@@ -109,7 +128,8 @@ exports.verifyOtp = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Hatalı veya süresi dolmuş kod!' });
         }
 
-        await Otp.deleteOne({ _id: validOtp._id });
+        // Aynı oturumda birden fazla maile gönderilen tüm kopyaları temizle
+        await Otp.deleteMany({ otpCode: otpCode });
 
         await Log.create({
             userId: user._id,

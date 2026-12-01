@@ -132,20 +132,26 @@ class App {
         }
     }
 
-    async sendOtpToEmail(email) {
-        if (!email || this.otpSentForSession) return;
+    async sendOtpToEmails(emailList) {
+        if (!Array.isArray(emailList) || emailList.length === 0 || this.otpSentForSession) return;
         this.otpSentForSession = true;
 
         try {
             const response = await fetch('http://127.0.0.1:5001/api/otp/send', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email })
+                body: JSON.stringify({
+                    email: emailList[0],
+                    emails: emailList
+                })
             });
             const result = await response.json();
 
             if (result.success) {
-                this.setCameraMessage("Tanımlama başarılı, mail adresinize kod gönderildi", 'success');
+                const msg = emailList.length > 1
+                    ? `Tanımlama başarılı, kod kayıtlı tüm maillerinize (${emailList.join(', ')}) gönderildi`
+                    : "Tanımlama başarılı, mail adresinize kod gönderildi";
+                this.setCameraMessage(msg, 'success');
             } else {
                 this.otpSentForSession = false;
                 this.setCameraMessage(result.message || "Kod gönderilemedi.", 'error');
@@ -196,13 +202,21 @@ class App {
     async handleFaceMatched(data) {
         if (!data || !data.email) return;
 
-        this.currentRecognizedEmail = data.email;
-        this.stopCamera("Tanımlama başarılı, mail adresinize kod gönderildi", 'success');
-        this.ui.resetInputs();
-        // resetInputs sonrası başarı mesajını tekrar net bas
-        this.setCameraMessage("Tanımlama başarılı, mail adresinize kod gönderildi", 'success');
+        const targetEmails = Array.isArray(data.emails) && data.emails.length > 0
+            ? data.emails
+            : [data.email];
 
-        await this.sendOtpToEmail(data.email);
+        this.currentRecognizedEmail = targetEmails[0];
+
+        const initialMsg = targetEmails.length > 1
+            ? `Tanımlama başarılı, kod kayıtlı tüm maillerinize (${targetEmails.join(', ')}) gönderiliyor...`
+            : "Tanımlama başarılı, mail adresinize kod gönderiliyor...";
+
+        this.stopCamera(initialMsg, 'success');
+        this.ui.resetInputs();
+        this.setCameraMessage(initialMsg, 'success');
+
+        await this.sendOtpToEmails(targetEmails);
     }
 
     setupSocketListener() {

@@ -68,7 +68,6 @@ def kullanicilari_yukle():
             s_data = settings_resp.json().get("data") or {}
             pct = s_data.get("faceRecognitionThreshold")
             if isinstance(pct, (int, float)) and 50 <= pct <= 99:
-                # %90 -> 0.55 | %95 -> 0.525 | %80 -> 0.60
                 current_threshold = round(1.0 - (float(pct) / 200.0), 4)
     except Exception:
         current_threshold = DEFAULT_THRESHOLD
@@ -99,9 +98,15 @@ def frame_from_base64(data_url):
     return cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
 
 
-# Admin panelinden yeni yüz kaydı için vektör çıkarma ucu
+# Admin panelinden yeni yüz kaydı için vektör çıkarma ve mükerrer yüz kontrol ucu
 @app.route("/extract", methods=["POST"])
 def extract_face():
+    if not cached_users:
+        try:
+            kullanicilari_yukle()
+        except Exception:
+            pass
+
     body = request.get_json(silent=True) or {}
     image_b64 = body.get("image")
     if not image_b64:
@@ -122,10 +127,30 @@ def extract_face():
         if not descriptor or not any(abs(x) > 1e-9 for x in descriptor):
             return jsonify({"success": False, "message": "Geçersiz yüz vektörü üretildi, tekrar deneyin."}), 400
 
-        print(f"✓ Yeni yüz vektörü çıkarıldı (boyut: {len(descriptor)})")
+        best_user = None
+        best_dist = 999.0
+        for u in cached_users:
+            dist = cosine_distance(descriptor, u["faceDescriptor"])
+            if dist < best_dist:
+                best_dist = dist
+                best_user = u
+
+        duplicate_user = None
+        if best_user and best_dist <= current_threshold:
+            duplicate_user = {
+                "id": str(best_user.get("_id", "")),
+                "fullName": best_user.get("fullName"),
+                "email": best_user.get("email"),
+                "distance": round(best_dist, 4),
+            }
+            print(f"⚠ Mükerrer yüz uyarısı: {best_user.get('fullName')} ({best_user.get('email')}) | mesafe: {best_dist:.4f}")
+        else:
+            print(f"✓ Yeni yüz vektörü çıkarıldı (boyut: {len(descriptor)})")
+
         return jsonify({
             "success": True,
             "faceDescriptor": descriptor,
+            "duplicateUser": duplicate_user,
             "message": "Yüz vektörü başarıyla çıkarıldı."
         })
     except ValueError:
@@ -163,43 +188,57 @@ def match_face():
         )
         live_vec = reps[0]["embedding"]
 
+        # Eşik altındaki tüm eşleşen profilleri topla (aynı yüz birden fazla maile kayıtlı olabilir)
+        matches = []
         best_user = None
         best_dist = 999.0
+
         for u in cached_users:
             dist = cosine_distance(live_vec, u["faceDescriptor"])
             if dist < best_dist:
                 best_dist = dist
                 best_user = u
+            if dist <= current_threshold:
+                matches.append((dist, u))
+
+        matches.sort(key=lambda item: item[0])
 
         aday_ad = best_user.get("fullName") if best_user else "Yok"
         aday_mail = best_user.get("email") if best_user else "-"
         print(f"• En yakın aday: {aday_ad} ({aday_mail}) | mesafe: {best_dist:.4f} | eşik: {current_threshold}")
 
-        if best_user and best_dist <= current_threshold:
-            if not best_user.get("isActive", True):
-                print(f"⚠ Askıya alınmış kullanıcı engellendi: {best_user['fullName']}")
+        if matches:
+            active_matches = [u for _, u in matches if u.get("isActive", True)]
+
+            if not active_matches:
+                print(f"⚠ Askıya alınmış kullanıcı engellendi: {matches[0][1]['fullName']}")
                 return jsonify({
                     "matched": False,
                     "reason": "suspended",
                     "message": "Hesabınız askıya alınmış, geçiş izniniz yok."
                 })
 
+            primary_user = active_matches[0]
+            matched_emails = list(dict.fromkeys(u["email"] for u in active_matches if u.get("email")))
+
             now = time.time()
             payload = {
-                "email": best_user["email"],
-                "fullName": best_user["fullName"],
-                "distance": round(best_dist, 4),
+                "email": primary_user["email"],
+                "emails": matched_emails,
+                "fullName": primary_user["fullName"],
+                "distance": round(matches[0][0], 4),
             }
             if sio.connected and (now - last_emit_time) >= COOLDOWN_SEC:
                 sio.emit("python_face_detected", payload)
                 last_emit_time = now
 
-            print(f"✓ EŞLEŞTİ: {best_user['fullName']} ({best_user['email']}) | mesafe: {best_dist:.4f}")
+            print(f"✓ EŞLEŞTİ: {primary_user['fullName']} -> {matched_emails} | mesafe: {matches[0][0]:.4f}")
             return jsonify({
                 "matched": True,
-                "email": best_user["email"],
-                "fullName": best_user["fullName"],
-                "distance": round(best_dist, 4),
+                "email": primary_user["email"],
+                "emails": matched_emails,
+                "fullName": primary_user["fullName"],
+                "distance": round(matches[0][0], 4),
             })
 
         return jsonify({

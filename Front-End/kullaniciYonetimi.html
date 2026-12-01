@@ -111,6 +111,27 @@
             </div>
         </main>
     </div>
+
+    <!-- Mükerrer Yüz Uyarı Modalı -->
+    <div id="duplicateFaceModal" style="display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.78); backdrop-filter: blur(4px); z-index: 9999; align-items: center; justify-content: center; padding: 20px;">
+        <div style="background: #0f0f11; border: 1px solid #3f3f46; border-radius: 16px; max-width: 440px; width: 100%; padding: 28px; box-shadow: 0 25px 60px rgba(0, 0, 0, 0.85);">
+            <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 14px;">
+                <div style="width: 40px; height: 40px; border-radius: 10px; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.35); display: flex; align-items: center; justify-content: center; color: #f59e0b; font-size: 1.25rem; font-weight: 700;">!</div>
+                <div>
+                    <h3 style="color: #ffffff; font-size: 1.05rem; font-weight: 700;">Bu Yüz Zaten Kayıtlı</h3>
+                    <span style="color: #f59e0b; font-size: 0.8rem; font-weight: 500;">Mükerrer Biyometrik Kayıt Uyarısı</span>
+                </div>
+            </div>
+
+            <p id="duplicateFaceMessage" style="color: #d1d5db; font-size: 0.9rem; line-height: 1.6; margin-bottom: 22px;"></p>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <button type="button" id="cancelDuplicateBtn" class="btn-secondary" style="padding: 10px 18px;">Vazgeç</button>
+                <button type="button" id="confirmDuplicateBtn" class="btn-primary" style="background: #f59e0b; color: #000000; padding: 10px 18px;">Yine de Kayıt Yaptır</button>
+            </div>
+        </div>
+    </div>
+
     <script src="js/kullaniciYonetimi.js"></script>
 </body>
 

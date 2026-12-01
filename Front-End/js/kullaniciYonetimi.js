@@ -1,9 +1,10 @@
-const API_BASE = 'http://127.0.0.1:5001'; // Node.js sunucusunun adresi
+const API_BASE = 'http://127.0.0.1:5001';
 
 let pendingFaceDescriptor = null;
 let targetExistingUserId = null;
 let targetExistingUserName = null;
 let enrollStream = null;
+let pendingDuplicateDescriptor = null;
 
 document.addEventListener('DOMContentLoaded', () => {
     kullanicilariGetir();
@@ -33,6 +34,47 @@ document.addEventListener('DOMContentLoaded', () => {
         captureFaceBtn.addEventListener('click', yuzVektoruYakala);
     }
 
+    // Mükerrer yüz modal butonları
+    const cancelDuplicateBtn = document.getElementById('cancelDuplicateBtn');
+    const confirmDuplicateBtn = document.getElementById('confirmDuplicateBtn');
+
+    if (cancelDuplicateBtn) {
+        cancelDuplicateBtn.addEventListener('click', () => {
+            const status = document.getElementById('enrollStatus');
+            const badge = document.getElementById('faceScanBadge');
+
+            pendingDuplicateDescriptor = null;
+            if (!targetExistingUserId) {
+                pendingFaceDescriptor = null;
+                if (badge) {
+                    badge.textContent = 'Yüz verisi henüz taranmadı';
+                    badge.style.color = '#9ca3af';
+                }
+            }
+            if (status) {
+                status.textContent = '✗ Kayıt iptal edildi. Farklı bir yüz tarayabilirsiniz.';
+                status.style.color = '#ef4444';
+            }
+            mukerrerModalKapat();
+        });
+    }
+
+    if (confirmDuplicateBtn) {
+        confirmDuplicateBtn.addEventListener('click', async () => {
+            const descriptor = pendingDuplicateDescriptor;
+            pendingDuplicateDescriptor = null;
+            mukerrerModalKapat();
+
+            if (!descriptor) return;
+
+            if (targetExistingUserId) {
+                await mevcutKullaniciYuzuKaydet(descriptor);
+            } else {
+                yeniKullaniciYuzuOnayla(descriptor);
+            }
+        });
+    }
+
     // Tablodaki Yüz Tanımla / Askıya Al / Sil butonları için güvenli event delegation
     const tbody = document.querySelector('tbody');
     if (tbody) {
@@ -58,6 +100,95 @@ document.addEventListener('DOMContentLoaded', () => {
 
     window.addEventListener('beforeunload', kamerayiKapat);
 });
+
+function mukerrerModalAc(duplicateUser, descriptor) {
+    const modal = document.getElementById('duplicateFaceModal');
+    const msgEl = document.getElementById('duplicateFaceMessage');
+
+    if (!modal || !msgEl) {
+        // Fallback: modal HTML yoksa standart confirm kullan
+        const onay = confirm(
+            `Bu yüz sistemde zaten "${duplicateUser.fullName}" (${duplicateUser.email}) adına kayıtlı.\n\nYine de kayıt yaptırmak istiyor musunuz?`
+        );
+        if (onay) {
+            if (targetExistingUserId) {
+                mevcutKullaniciYuzuKaydet(descriptor);
+            } else {
+                yeniKullaniciYuzuOnayla(descriptor);
+            }
+        }
+        return;
+    }
+
+    pendingDuplicateDescriptor = descriptor;
+    msgEl.innerHTML = `
+        Taranan yüz sistemde daha önceden 
+        <strong style="color: #ffffff;">${escapeHtml(duplicateUser.fullName)}</strong> 
+        (<span style="color: #93c5fd;">${escapeHtml(duplicateUser.email)}</span>) 
+        hesabıyla eşleşiyor.<br><br>
+        Farklı isim veya e-posta adresiyle <strong style="color: #f59e0b;">yine de kayıt yaptırmak istiyor musunuz?</strong>
+    `;
+    modal.style.display = 'flex';
+}
+
+function mukerrerModalKapat() {
+    const modal = document.getElementById('duplicateFaceModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function yeniKullaniciYuzuOnayla(descriptor) {
+    const status = document.getElementById('enrollStatus');
+    const badge = document.getElementById('faceScanBadge');
+
+    pendingFaceDescriptor = descriptor;
+    if (status) {
+        status.textContent = '✓ Yüz vektörü alındı! Şimdi "Kullanıcıyı Kaydet" butonuna basın.';
+        status.style.color = '#10b981';
+    }
+    if (badge) {
+        badge.textContent = `✓ Yüz vektörü hazır (${pendingFaceDescriptor.length} boyut)`;
+        badge.style.color = '#10b981';
+    }
+    setTimeout(() => kamerayiKapat(), 800);
+}
+
+async function mevcutKullaniciYuzuKaydet(descriptor) {
+    const status = document.getElementById('enrollStatus');
+    const token = localStorage.getItem('adminToken');
+
+    try {
+        const saveResp = await fetch(`${API_BASE}/api/users/${targetExistingUserId}/face`, {
+            method: 'PUT',
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ faceDescriptor: descriptor })
+        });
+        const saveData = await saveResp.json();
+
+        if (saveResp.ok && saveData.success) {
+            if (status) {
+                status.textContent = `✓ ${targetExistingUserName} için yüz verisi güncellendi!`;
+                status.style.color = '#10b981';
+            }
+            setTimeout(() => {
+                kamerayiKapat();
+                targetExistingUserId = null;
+                targetExistingUserName = null;
+                kullanicilariGetir();
+            }, 900);
+        } else if (status) {
+            status.textContent = '✗ Kayıt hatası: ' + (saveData.message || 'Yetki/sunucu hatası');
+            status.style.color = '#ef4444';
+        }
+    } catch (err) {
+        if (status) {
+            status.textContent = '✗ Sunucu bağlantı hatası.';
+            status.style.color = '#ef4444';
+        }
+    }
+}
 
 async function kamerayiAc(baslik) {
     const box = document.getElementById('enrollCameraBox');
@@ -114,7 +245,6 @@ async function yuzVektoruYakala() {
     const video = document.getElementById('enrollVideo');
     const canvas = document.getElementById('enrollCanvas');
     const status = document.getElementById('enrollStatus');
-    const badge = document.getElementById('faceScanBadge');
     const captureBtn = document.getElementById('captureFaceBtn');
 
     if (!enrollStream || !video || !canvas) return;
@@ -153,44 +283,24 @@ async function yuzVektoruYakala() {
             return;
         }
 
-        // Mevcut kullanıcı satırından taranıyorsa doğrudan veritabanına kaydet
-        if (targetExistingUserId) {
-            const token = localStorage.getItem('adminToken');
-            const saveResp = await fetch(`${API_BASE}/api/users/${targetExistingUserId}/face`, {
-                method: 'PUT',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ faceDescriptor: data.faceDescriptor })
-            });
-            const saveData = await saveResp.json();
-
-            if (saveResp.ok && saveData.success) {
-                status.textContent = `✓ ${targetExistingUserName} için yüz verisi güncellendi!`;
-                status.style.color = '#10b981';
-                setTimeout(() => {
-                    kamerayiKapat();
-                    targetExistingUserId = null;
-                    targetExistingUserName = null;
-                    kullanicilariGetir();
-                }, 900);
-            } else {
-                status.textContent = '✗ Kayıt hatası: ' + (saveData.message || 'Yetki/sunucu hatası');
-                status.style.color = '#ef4444';
-            }
+        // Eğer yüz başka bir kullanıcıyla eşleşiyorsa onay modalını aç
+        // (Mevcut kullanıcının kendi yüzünü güncellemesi hariç)
+        if (
+            data.duplicateUser &&
+            (!targetExistingUserId || String(data.duplicateUser.id) !== String(targetExistingUserId))
+        ) {
+            status.textContent = '⚠ Bu yüz sistemde başka bir kullanıcıya kayıtlı, onay bekleniyor...';
+            status.style.color = '#f59e0b';
+            mukerrerModalAc(data.duplicateUser, data.faceDescriptor);
             return;
         }
 
-        // Yeni kullanıcı formu için hafızaya al
-        pendingFaceDescriptor = data.faceDescriptor;
-        status.textContent = '✓ Yüz vektörü alındı! Şimdi "Kullanıcıyı Kaydet" butonuna basın.';
-        status.style.color = '#10b981';
-        if (badge) {
-            badge.textContent = `✓ Yüz vektörü hazır (${pendingFaceDescriptor.length} boyut)`;
-            badge.style.color = '#10b981';
+        if (targetExistingUserId) {
+            await mevcutKullaniciYuzuKaydet(data.faceDescriptor);
+            return;
         }
-        setTimeout(() => kamerayiKapat(), 800);
+
+        yeniKullaniciYuzuOnayla(data.faceDescriptor);
     } catch (error) {
         console.error('Yüz tarama hatası:', error);
         status.textContent = '✗ ' + (error.message || 'Sunucu veya Python servisine ulaşılamadı.');
