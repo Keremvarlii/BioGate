@@ -6,18 +6,17 @@ const mongoose = require('mongoose');
 const cors = require('cors');
 require('dotenv').config();
 
-// Socket.io ve HTTP sunucusu için gerekli modüller
 const http = require('http');
 const { Server } = require('socket.io');
+const Log = require('./models/Log');
 
 const app = express();
 const PORT = process.env.PORT || 5001;
 
-// Express sunucusunu HTTP sunucusuyla sarmalıyoruz
 const server = http.createServer(app);
 const io = new Server(server, {
     cors: {
-        origin: "*", // Tüm kaynaklardan gelen bağlantılara izin ver
+        origin: "*",
         methods: ["GET", "POST", "PUT", "DELETE"]
     }
 });
@@ -44,6 +43,28 @@ app.use('/api/logs', logRoutes);
 app.use('/api/otp', otpRoutes);
 app.use('/api/settings', settingRoutes);
 app.use('/api/users', userRoutes);
+
+// Sahte Yüz (Spoofing) İhlali Loglama Ucu (Python servisi çağırır)
+app.post('/api/logs/spoof', async (req, res) => {
+    try {
+        const { userId, userName, evidenceImage } = req.body || {};
+
+        const newLog = await Log.create({
+            userId: userId || undefined,
+            userName: userName || 'Bilinmeyen Kişi (Sahte Yüz)',
+            eventType: 'Sahte Yüz / Fotoğraf Saldırısı',
+            status: 'danger',
+            statusText: 'Sahte Yüz (Spoofing)',
+            evidenceImage: evidenceImage || null
+        });
+
+        io.emit('new_log_created', newLog);
+        return res.status(201).json({ success: true, data: newLog });
+    } catch (err) {
+        console.error('Spoof log kayıt hatası:', err);
+        return res.status(500).json({ success: false, message: 'Spoof logu kaydedilemedi.' });
+    }
+});
 
 // Ana sayfa kamerasından gelen kareyi Python eşleştirme servisine (5002) iletir
 app.post('/api/camera/match', async (req, res) => {
@@ -90,11 +111,8 @@ app.get('/', (req, res) => {
 io.on('connection', (socket) => {
     console.log('⚡ Yeni bir cihaz bağlandı:', socket.id);
 
-    // 1. Python tarafı bir yüz tanıdığında burası çalışacak
     socket.on('python_face_detected', (data) => {
         console.log('📷 Python\'dan yüz tanıma sinyali geldi:', data);
-        
-        // Gelen veriyi (örneğin kimin geldiğini) sisteme bağlı tüm arayüzlere (kiosk / anaSayfa) yayınla (broadcast)
         io.emit('face_recognized_alert', data);
     });
 
@@ -103,7 +121,6 @@ io.on('connection', (socket) => {
     });
 });
 
-// Sunucuyu app.listen yerine server.listen ile başlatıyoruz
 server.listen(PORT, () => {
     console.log(`Sunucu ${PORT} portunda çalışıyor...`);
 });

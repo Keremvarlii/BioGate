@@ -1,14 +1,11 @@
 document.addEventListener('DOMContentLoaded', () => {
-    // Sayfa açıldığında logları çek
     fetchLogs();
 
-    // 'Yenile' butonuna basıldığında logları tekrar çek
     const refreshBtn = document.querySelector('.refresh-btn');
     if (refreshBtn) {
         refreshBtn.addEventListener('click', fetchLogs);
     }
 
-    // Canlı log güncellemesi için Socket.io dinleyicisi
     setupAdminSocketListener();
 });
 
@@ -44,7 +41,7 @@ async function fetchLogs() {
 
         if (data.success) {
             renderLogs(data.data);
-            updateStats(data.data); // İstatistikleri güncelle
+            updateStats(data.data);
         } else {
             tableBody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: #ef4444;">${data.message}</td></tr>`;
         }
@@ -52,6 +49,31 @@ async function fetchLogs() {
         console.error('Bağlantı hatası:', error);
         tableBody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: #ef4444;">Sunucuya bağlanılamadı. Node.js sunucusunu kontrol edin.</td></tr>';
     }
+}
+
+function kanitGoruntusuAc(imgSrc) {
+    let modal = document.getElementById('evidencePreviewModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'evidencePreviewModal';
+        modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.82);backdrop-filter:blur(4px);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;';
+        modal.innerHTML = `
+            <div style="background:#0f0f11;border:1px solid #ef4444;border-radius:14px;padding:20px;max-width:420px;width:100%;text-align:center;">
+                <h3 style="color:#ffffff;font-size:1rem;margin-bottom:12px;">Güvenlik İhlali Kanıt Görüntüsü</h3>
+                <img id="evidencePreviewImg" src="" alt="Kanıt Görüntüsü" style="width:100%;border-radius:8px;border:1px solid #27272a;margin-bottom:14px;" />
+                <button type="button" id="closeEvidenceModalBtn" style="background:#ef4444;color:#fff;border:none;padding:8px 18px;border-radius:8px;font-weight:600;cursor:pointer;">Kapat</button>
+            </div>
+        `;
+        document.body.appendChild(modal);
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal || e.target.id === 'closeEvidenceModalBtn') {
+                modal.style.display = 'none';
+            }
+        });
+    }
+    const imgEl = document.getElementById('evidencePreviewImg');
+    if (imgEl) imgEl.src = imgSrc;
+    modal.style.display = 'flex';
 }
 
 function renderLogs(logs) {
@@ -72,36 +94,39 @@ function renderLogs(logs) {
         const dateStr = dateObj.toLocaleDateString('tr-TR', { day: '2-digit', month: 'long', year: 'numeric' });
         const timeStr = dateObj.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
 
-        const evidenceHtml = log.evidenceImage
-            ? `<a href="${log.evidenceImage}" class="view-image-link" target="_blank">Görüntüyü İncele</a>`
-            : '-';
-
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td>${dateStr}, ${timeStr}</td>
             <td>${log.userName || 'Bilinmiyor'}</td>
             <td>${log.eventType}</td>
             <td><span class="badge ${badgeClass}">${log.statusText}</span></td>
-            <td>${evidenceHtml}</td>
+            <td>${log.evidenceImage ? '<a href="#" class="view-image-link">Görüntüyü İncele</a>' : '-'}</td>
         `;
+
+        if (log.evidenceImage) {
+            const link = tr.querySelector('.view-image-link');
+            if (link) {
+                link.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    kanitGoruntusuAc(log.evidenceImage);
+                });
+            }
+        }
 
         tableBody.appendChild(tr);
     });
 }
 
-// İstatistik kartlarını günceller
 function updateStats(logs) {
     let successCount = 0;
     let warningCount = 0;
     let dangerCount = 0;
 
-    // Sadece bugünün tarihini alıyoruz
     const today = new Date().setHours(0, 0, 0, 0);
 
     logs.forEach(log => {
         const logDate = new Date(log.createdAt).setHours(0, 0, 0, 0);
 
-        // Sadece bugünün loglarını say
         if (logDate === today) {
             if (log.status === 'success') successCount++;
             if (log.status === 'warning') warningCount++;
@@ -109,7 +134,6 @@ function updateStats(logs) {
         }
     });
 
-    // Sayıları HTML'e bas
     document.getElementById('stat-success').textContent = successCount;
     document.getElementById('stat-warning').textContent = warningCount;
     document.getElementById('stat-danger').textContent = dangerCount;

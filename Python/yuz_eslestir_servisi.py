@@ -14,12 +14,16 @@ ADMIN_EMAIL = "keremvarli1@gmail.com"
 ADMIN_PASS = "admin123"
 DEFAULT_THRESHOLD = 0.55
 COOLDOWN_SEC = 5.0
+SPOOF_LOG_COOLDOWN_SEC = 8.0
 
 app = Flask(__name__)
 sio = socketio.Client()
 cached_users = []
 current_threshold = DEFAULT_THRESHOLD
 last_emit_time = 0.0
+last_reload_time = 0.0
+last_spoof_log_time = 0.0
+antispoof_available = True
 
 
 def cosine_distance(vec_a, vec_b):
@@ -35,7 +39,7 @@ def cosine_distance(vec_a, vec_b):
 
 
 def kullanicilari_yukle():
-    global cached_users, current_threshold
+    global cached_users, current_threshold, last_reload_time
     login_resp = requests.post(
         f"{API_BASE}/api/auth/admin-login",
         json={"email": ADMIN_EMAIL, "password": ADMIN_PASS},
@@ -58,6 +62,7 @@ def kullanicilari_yukle():
         if len(u.get("faceDescriptor") or []) > 0
         and any(abs(x) > 1e-9 for x in u.get("faceDescriptor"))
     ]
+    last_reload_time = time.time()
     print(f"✓ {len(cached_users)} adet kayıtlı yüz profili yüklendi:")
     for u in cached_users:
         print(f"   - {u.get('fullName')} <{u.get('email')}> | aktif: {u.get('isActive')} | vektör: {len(u.get('faceDescriptor') or [])}")
@@ -73,6 +78,80 @@ def kullanicilari_yukle():
         current_threshold = DEFAULT_THRESHOLD
 
     print(f"✓ Aktif kosinüs eşiği (THRESHOLD): {current_threshold}")
+
+
+def modeli_hazirla():
+    global antispoof_available
+    dummy = np.zeros((160, 160, 3), dtype=np.uint8)
+    try:
+        DeepFace.represent(
+            img_path=dummy,
+            model_name="VGG-Face",
+            enforce_detection=False,
+            detector_backend="opencv",
+        )
+        print("✓ VGG-Face modeli belleğe ön-yüklendi.")
+    except Exception as e:
+        print("• Model ön-yükleme uyarısı:", e)
+
+    try:
+        DeepFace.extract_faces(
+            img_path=dummy,
+            detector_backend="opencv",
+            enforce_detection=False,
+            anti_spoofing=True,
+        )
+        antispoof_available = True
+        print("✓ Canlılık (Anti-Spoofing) modeli belleğe ön-yüklendi.")
+    except Exception as e:
+        antispoof_available = False
+        print("⚠ Anti-Spoofing modeli yüklenemedi (pip install torch torchvision gerekli):", e)
+
+
+def canlilik_kontrol_et(frame):
+    """
+    Yüzün gerçek bir insana mı yoksa ekran/kağıt fotoğrafa mı ait olduğunu kontrol eder.
+    Dönüş: (is_real: bool, spoof_score: float)
+    """
+    if not antispoof_available:
+        return True, 1.0
+
+    faces = DeepFace.extract_faces(
+        img_path=frame,
+        detector_backend="opencv",
+        enforce_detection=True,
+        anti_spoofing=True,
+    )
+    if not faces:
+        raise ValueError("No face detected")
+
+    first_face = faces[0]
+    is_real = bool(first_face.get("is_real", True))
+    spoof_score = float(first_face.get("antispoof_score", 1.0))
+    return is_real, spoof_score
+
+
+def spoof_log_gonder(user_id, user_name, image_b64, spoof_score):
+    global last_spoof_log_time
+    now = time.time()
+    if (now - last_spoof_log_time) < SPOOF_LOG_COOLDOWN_SEC:
+        return
+    last_spoof_log_time = now
+
+    try:
+        requests.post(
+            f"{API_BASE}/api/logs/spoof",
+            json={
+                "userId": user_id,
+                "userName": user_name,
+                "evidenceImage": image_b64,
+                "spoofScore": round(spoof_score, 4),
+            },
+            timeout=5,
+        )
+        print(f"🚨 Sahte yüz ihlali Node.js loglarına kaydedildi: {user_name}")
+    except Exception as e:
+        print("✗ Spoof log gönderim hatası:", e)
 
 
 @app.route("/reload-users", methods=["POST"])
@@ -98,14 +177,12 @@ def frame_from_base64(data_url):
     return cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
 
 
-# Admin panelinden yeni yüz kaydı için vektör çıkarma ve mükerrer yüz kontrol ucu
 @app.route("/extract", methods=["POST"])
 def extract_face():
-    if not cached_users:
-        try:
-            kullanicilari_yukle()
-        except Exception:
-            pass
+    try:
+        kullanicilari_yukle()
+    except Exception:
+        pass
 
     body = request.get_json(silent=True) or {}
     image_b64 = body.get("image")
@@ -117,6 +194,14 @@ def extract_face():
         return jsonify({"success": False, "message": "Görüntü çözümlenemedi."}), 400
 
     try:
+        is_real, spoof_score = canlilik_kontrol_et(frame)
+        if not is_real:
+            print(f"🚨 Kayıt sırasında sahte yüz reddedildi (skor: {spoof_score:.4f})")
+            return jsonify({
+                "success": False,
+                "message": "Sahte yüz / fotoğraf algılandı! Kayıt için kameraya canlı olarak bakın."
+            }), 400
+
         reps = DeepFace.represent(
             img_path=frame,
             model_name="VGG-Face",
@@ -164,11 +249,12 @@ def extract_face():
 def match_face():
     global last_emit_time
 
-    if not cached_users:
+    if not cached_users or (time.time() - last_reload_time) > 8.0:
         try:
             kullanicilari_yukle()
         except Exception as e:
-            return jsonify({"matched": False, "error": str(e)}), 500
+            if not cached_users:
+                return jsonify({"matched": False, "error": str(e)}), 500
 
     body = request.get_json(silent=True) or {}
     image_b64 = body.get("image")
@@ -180,6 +266,10 @@ def match_face():
         return jsonify({"matched": False, "error": "Görüntü çözümlenemedi."}), 400
 
     try:
+        # 1. Adım: Canlılık (Anti-Spoofing) Testi
+        is_real, spoof_score = canlilik_kontrol_et(frame)
+
+        # 2. Adım: Yüz Vektörü Çıkarma ve Eşleştirme
         reps = DeepFace.represent(
             img_path=frame,
             model_name="VGG-Face",
@@ -188,7 +278,6 @@ def match_face():
         )
         live_vec = reps[0]["embedding"]
 
-        # Eşik altındaki tüm eşleşen profilleri topla (aynı yüz birden fazla maile kayıtlı olabilir)
         matches = []
         best_user = None
         best_dist = 999.0
@@ -203,9 +292,28 @@ def match_face():
 
         matches.sort(key=lambda item: item[0])
 
+        # Sahte yüz / fotoğraf tespit edildiyse girişi engelle ve kanıtla logla
+        if not is_real:
+            hedef_ad = (
+                f"{best_user.get('fullName')} (Sahte Yüz Denemesi)"
+                if (best_user and best_dist <= current_threshold)
+                else "Bilinmeyen Kişi (Sahte Yüz)"
+            )
+            hedef_id = best_user.get("_id") if (best_user and best_dist <= current_threshold) else None
+            print(f"🚨 SAHTE YÜZ ALGILANDI! Hedef: {hedef_ad} | canlılık skoru: {spoof_score:.4f}")
+
+            spoof_log_gonder(hedef_id, hedef_ad, image_b64, spoof_score)
+
+            return jsonify({
+                "matched": False,
+                "reason": "spoof",
+                "spoofScore": round(spoof_score, 4),
+                "message": "Sahte yüz (fotoğraf/ekran) algılandı! Giriş engellendi ve kanıt görüntüsü kaydedildi."
+            })
+
         aday_ad = best_user.get("fullName") if best_user else "Yok"
         aday_mail = best_user.get("email") if best_user else "-"
-        print(f"• En yakın aday: {aday_ad} ({aday_mail}) | mesafe: {best_dist:.4f} | eşik: {current_threshold}")
+        print(f"• En yakın aday: {aday_ad} ({aday_mail}) | mesafe: {best_dist:.4f} | canlılık: {spoof_score:.2f}")
 
         if matches:
             active_matches = [u for _, u in matches if u.get("isActive", True)]
@@ -232,7 +340,7 @@ def match_face():
                 sio.emit("python_face_detected", payload)
                 last_emit_time = now
 
-            print(f"✓ EŞLEŞTİ: {primary_user['fullName']} -> {matched_emails} | mesafe: {matches[0][0]:.4f}")
+            print(f"✓ EŞLEŞTİ (CANLI): {primary_user['fullName']} -> {matched_emails} | mesafe: {matches[0][0]:.4f}")
             return jsonify({
                 "matched": True,
                 "email": primary_user["email"],
@@ -256,6 +364,7 @@ def match_face():
 
 if __name__ == "__main__":
     kullanicilari_yukle()
+    modeli_hazirla()
     try:
         sio.connect(SOCKET_URL)
         print("✓ Socket.io sunucusuna bağlandı.")

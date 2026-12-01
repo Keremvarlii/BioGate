@@ -6,14 +6,11 @@ class App {
         this.api = new ApiService();
         this.ui = new UIManager();
 
-        // Gizli admin girişi için sayaç değişkenleri
         this.secretClickCount = 0;
         this.secretClickTimer = null;
 
-        // Yüz tanıma sonucu gelen aktif kullanıcı e-postası
         this.currentRecognizedEmail = "keremvarli1@gmail.com";
 
-        // Tarayıcı kamera ve zaman aşımı değişkenleri
         this.toggleCameraBtn = document.getElementById('toggleCameraBtn');
         this.cameraContainer = document.getElementById('cameraContainer');
         this.cameraVideo = document.getElementById('cameraVideo');
@@ -26,8 +23,7 @@ class App {
         this.isRequestInFlight = false;
         this.otpSentForSession = false;
 
-        // 5 saniye içinde tanımlanmazsa kapanıp kırmızı mesaj yazar
-        this.scanTimeoutMs = 5000;
+        this.scanTimeoutMs = 12000;
 
         this.bindEvents();
         this.setupCameraEvents();
@@ -54,7 +50,6 @@ class App {
             }
         }
 
-        // Ana durum kutusunda da net görünsün
         if (type === 'success') {
             this.ui.showSuccess(message);
         } else if (type === 'error') {
@@ -80,8 +75,7 @@ class App {
     }
 
     async startCamera() {
-        // Önceki denemeden kalan kırmızı/yeşil mesajı temizle
-        this.setCameraMessage('Kamera açıldı, yüz taranıyor...', 'neutral');
+        this.setCameraMessage('Kamera açıldı, canlılık ve yüz taranıyor...', 'neutral');
         this.otpSentForSession = false;
 
         try {
@@ -182,11 +176,18 @@ class App {
 
             if (data.matched && data.email) {
                 await this.handleFaceMatched(data);
+            } else if (data.reason === 'spoof') {
+                this.stopCamera(
+                    "✗ " + (data.message || "Sahte yüz (fotoğraf/ekran) algılandı! Giriş engellendi."),
+                    'error'
+                );
+            } else if (data.reason === 'suspended') {
+                this.stopCamera(data.message || 'Hesabınız askıya alınmış.', 'error');
             } else if (this.mediaStream) {
                 this.setCameraMessage(
                     data.reason === 'no_face'
                         ? 'Yüz aranıyor, kameraya bakın...'
-                        : 'Yüz tanımlanıyor, bekleniyor...',
+                        : 'Canlılık ve yüz doğrulanıyor, bekleniyor...',
                     'neutral'
                 );
             }
@@ -232,23 +233,18 @@ class App {
         }
     }
 
-    // 5 Tıklama Mantığını Kuran Fonksiyon
     setupSecretAdminLogin() {
         const logoTrigger = document.getElementById('secret-admin-trigger');
 
         if (logoTrigger) {
             logoTrigger.addEventListener('click', () => {
                 this.secretClickCount++;
-
-                // Önceki zamanlayıcıyı temizle
                 clearTimeout(this.secretClickTimer);
 
-                // 5 kez tıklandıysa sayfaya yönlendir
                 if (this.secretClickCount >= 5) {
                     window.location.href = 'adminGiris.html';
                 }
 
-                // Eğer 1 saniye içinde yeni bir tıklama gelmezse sayacı sıfırla
                 this.secretClickTimer = setTimeout(() => {
                     this.secretClickCount = 0;
                 }, 1000);
