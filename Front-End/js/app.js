@@ -137,7 +137,7 @@ class App {
         this.otpSentForSession = true;
 
         try {
-            const response = await fetch('http://localhost:5001/api/otp/send', {
+            const response = await fetch('http://127.0.0.1:5001/api/otp/send', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email })
@@ -166,7 +166,7 @@ class App {
             ctx.drawImage(this.cameraVideo, 0, 0, this.cameraCanvas.width, this.cameraCanvas.height);
             const dataUrl = this.cameraCanvas.toDataURL('image/jpeg', 0.75);
 
-            const response = await fetch('http://localhost:5001/api/camera/match', {
+            const response = await fetch('http://127.0.0.1:5001/api/camera/match', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ image: dataUrl })
@@ -207,7 +207,7 @@ class App {
 
     setupSocketListener() {
         if (typeof window.io !== 'undefined') {
-            const socket = window.socket || window.io('http://localhost:5001');
+            const socket = window.socket || window.io('http://127.0.0.1:5001');
             window.socket = socket;
 
             socket.on('face_recognized_alert', (data) => {

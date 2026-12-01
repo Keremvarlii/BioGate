@@ -1,5 +1,5 @@
 export class ApiService {
-    constructor(baseUrl = 'http://localhost:5001') {
+    constructor(baseUrl = 'http://127.0.0.1:5001') {
         this.baseUrl = baseUrl;
     }
 

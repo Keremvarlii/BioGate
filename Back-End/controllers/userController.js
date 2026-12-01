@@ -82,7 +82,7 @@ exports.deleteUser = async (req, res) => {
 exports.updateUserFace = async (req, res) => {
     try {
         const { id } = req.params;
-        const { faceDescriptor } = req.body; // Python'dan gelecek yüz vektör dizisi
+        const { faceDescriptor } = req.body;
 
         const updatedUser = await User.findByIdAndUpdate(
             id,
@@ -93,6 +93,9 @@ exports.updateUserFace = async (req, res) => {
         if (!updatedUser) {
             return res.status(404).json({ success: false, message: 'Kullanıcı bulunamadı.' });
         }
+
+        // Python eşleştirme servisinin hafızasındaki kullanıcı listesini anında yenile
+        fetch('http://127.0.0.1:5002/reload-users', { method: 'POST' }).catch(() => {});
 
         res.status(200).json({
             success: true,

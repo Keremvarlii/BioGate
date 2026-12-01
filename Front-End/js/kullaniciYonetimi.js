@@ -1,25 +1,217 @@
+const API_BASE = 'http://127.0.0.1:5001'; // Node.js sunucusunun adresi
+
+let pendingFaceDescriptor = null;
+let targetExistingUserId = null;
+let targetExistingUserName = null;
+let enrollStream = null;
+
 document.addEventListener('DOMContentLoaded', () => {
-    // Sayfa açıldığında kullanıcıları tablodan çek
     kullanicilariGetir();
 
-    // ID eklediğimiz formu yakala
     const addUserForm = document.getElementById('addUserForm');
     if (addUserForm) {
         addUserForm.addEventListener('submit', yeniKullaniciEkle);
     }
+
+    const scanFaceBtn = document.getElementById('scanFaceBtn');
+    const closeEnrollCameraBtn = document.getElementById('closeEnrollCameraBtn');
+    const captureFaceBtn = document.getElementById('captureFaceBtn');
+
+    if (scanFaceBtn) {
+        scanFaceBtn.addEventListener('click', () => {
+            targetExistingUserId = null;
+            targetExistingUserName = null;
+            kamerayiAc('Yeni Kullanıcı İçin Yüz Taraması');
+        });
+    }
+
+    if (closeEnrollCameraBtn) {
+        closeEnrollCameraBtn.addEventListener('click', kamerayiKapat);
+    }
+
+    if (captureFaceBtn) {
+        captureFaceBtn.addEventListener('click', yuzVektoruYakala);
+    }
+
+    // Tablodaki Yüz Tanımla / Askıya Al / Sil butonları için güvenli event delegation
+    const tbody = document.querySelector('tbody');
+    if (tbody) {
+        tbody.addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-action]');
+            if (!btn) return;
+
+            const action = btn.dataset.action;
+            const id = btn.dataset.id;
+            const name = btn.dataset.name || '';
+
+            if (action === 'scan-face') {
+                targetExistingUserId = id;
+                targetExistingUserName = name;
+                kamerayiAc(`${name} — Yüz Verisi Güncelleme`);
+            } else if (action === 'toggle-status') {
+                durumDegistir(id);
+            } else if (action === 'delete') {
+                kullaniciSil(id);
+            }
+        });
+    }
+
+    window.addEventListener('beforeunload', kamerayiKapat);
 });
+
+async function kamerayiAc(baslik) {
+    const box = document.getElementById('enrollCameraBox');
+    const video = document.getElementById('enrollVideo');
+    const label = document.getElementById('enrollTargetLabel');
+    const status = document.getElementById('enrollStatus');
+
+    if (!box || !video) {
+        alert('Sayfa bileşenleri (enrollCameraBox / enrollVideo) bulunamadı. kullaniciYonetimi.html dosyasını güncelleyin.');
+        return;
+    }
+
+    if (label) label.textContent = baslik;
+    if (status) {
+        status.textContent = 'Kamera açılıyor...';
+        status.style.color = '#9ca3af';
+    }
+
+    try {
+        box.style.display = 'block';
+        if (!enrollStream) {
+            enrollStream = await navigator.mediaDevices.getUserMedia({
+                video: { width: 320, height: 240 },
+                audio: false
+            });
+            video.srcObject = enrollStream;
+        }
+        await video.play();
+
+        if (status) {
+            status.textContent = 'Kamera hazır. Yüzünüzü ortalayıp "Fotoğraf Çek ve Yüzü Oku" butonuna basın.';
+        }
+        box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (err) {
+        console.error('Kamera hatası:', err);
+        kamerayiKapat();
+        alert('Kamera açılamadı. Tarayıcı kamera iznini veya başka uygulamanın kamerayı kullanıp kullanmadığını kontrol edin.');
+    }
+}
+
+function kamerayiKapat() {
+    const box = document.getElementById('enrollCameraBox');
+    const video = document.getElementById('enrollVideo');
+
+    if (enrollStream) {
+        enrollStream.getTracks().forEach(track => track.stop());
+        enrollStream = null;
+    }
+    if (video) video.srcObject = null;
+    if (box) box.style.display = 'none';
+}
+
+async function yuzVektoruYakala() {
+    const video = document.getElementById('enrollVideo');
+    const canvas = document.getElementById('enrollCanvas');
+    const status = document.getElementById('enrollStatus');
+    const badge = document.getElementById('faceScanBadge');
+    const captureBtn = document.getElementById('captureFaceBtn');
+
+    if (!enrollStream || !video || !canvas) return;
+
+    if (video.readyState < 2 || video.videoWidth === 0) {
+        status.textContent = '✗ Kamera görüntüsü henüz hazır değil, 1 saniye bekleyip tekrar basın.';
+        status.style.color = '#ef4444';
+        return;
+    }
+
+    captureBtn.disabled = true;
+    captureBtn.textContent = 'İşleniyor...';
+    status.textContent = '⏳ Yüz analiz ediliyor, lütfen bekleyin...';
+    status.style.color = '#f59e0b';
+
+    try {
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const imageDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+
+        const response = await fetch(`${API_BASE}/api/camera/extract`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image: imageDataUrl })
+        });
+
+        if (!response.ok && response.status === 404) {
+            throw new Error('Backend üzerinde /api/camera/extract rotası bulunamadı (server.js güncelleyin).');
+        }
+
+        const data = await response.json();
+
+        if (!data.success || !data.faceDescriptor) {
+            status.textContent = '✗ ' + (data.message || 'Yüz algılanamadı, tekrar deneyin.');
+            status.style.color = '#ef4444';
+            return;
+        }
+
+        // Mevcut kullanıcı satırından taranıyorsa doğrudan veritabanına kaydet
+        if (targetExistingUserId) {
+            const token = localStorage.getItem('adminToken');
+            const saveResp = await fetch(`${API_BASE}/api/users/${targetExistingUserId}/face`, {
+                method: 'PUT',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ faceDescriptor: data.faceDescriptor })
+            });
+            const saveData = await saveResp.json();
+
+            if (saveResp.ok && saveData.success) {
+                status.textContent = `✓ ${targetExistingUserName} için yüz verisi güncellendi!`;
+                status.style.color = '#10b981';
+                setTimeout(() => {
+                    kamerayiKapat();
+                    targetExistingUserId = null;
+                    targetExistingUserName = null;
+                    kullanicilariGetir();
+                }, 900);
+            } else {
+                status.textContent = '✗ Kayıt hatası: ' + (saveData.message || 'Yetki/sunucu hatası');
+                status.style.color = '#ef4444';
+            }
+            return;
+        }
+
+        // Yeni kullanıcı formu için hafızaya al
+        pendingFaceDescriptor = data.faceDescriptor;
+        status.textContent = '✓ Yüz vektörü alındı! Şimdi "Kullanıcıyı Kaydet" butonuna basın.';
+        status.style.color = '#10b981';
+        if (badge) {
+            badge.textContent = `✓ Yüz vektörü hazır (${pendingFaceDescriptor.length} boyut)`;
+            badge.style.color = '#10b981';
+        }
+        setTimeout(() => kamerayiKapat(), 800);
+    } catch (error) {
+        console.error('Yüz tarama hatası:', error);
+        status.textContent = '✗ ' + (error.message || 'Sunucu veya Python servisine ulaşılamadı.');
+        status.style.color = '#ef4444';
+    } finally {
+        captureBtn.disabled = false;
+        captureBtn.textContent = 'Fotoğraf Çek ve Yüzü Oku';
+    }
+}
 
 // --- 1. KULLANICILARI LİSTELEME (GET) ---
 async function kullanicilariGetir() {
     const tbody = document.querySelector('tbody');
-    const token = localStorage.getItem('adminToken'); // adminAuth'taki doğru anahtar adı
+    const token = localStorage.getItem('adminToken');
 
-    if (!token) return;
+    if (!token || !tbody) return;
 
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center;">Kullanıcılar yükleniyor...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align: center;">Kullanıcılar yükleniyor...</td></tr>';
 
     try {
-        const response = await fetch('http://localhost:5001/api/users', {
+        const response = await fetch(`${API_BASE}/api/users`, {
             method: 'GET',
             headers: {
                 'Authorization': `Bearer ${token}`,
@@ -32,71 +224,83 @@ async function kullanicilariGetir() {
         if (data.success) {
             tabloyuDoldur(data.data);
         } else {
-            tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: #ef4444;">${data.message}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #ef4444;">${data.message}</td></tr>`;
         }
     } catch (error) {
-        console.error("Bağlantı hatası:", error);
-        tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #ef4444;">Sunucuya ulaşılamadı. Node.js açık mı?</td></tr>';
+        console.error('Bağlantı hatası:', error);
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: #ef4444;">Sunucuya ulaşılamadı. Node.js açık mı?</td></tr>';
     }
 }
 
-// Tabloyu tasarıma uygun şekilde ekrana çizme
+function escapeHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function tabloyuDoldur(kullanicilar) {
     const tbody = document.querySelector('tbody');
     tbody.innerHTML = '';
 
     if (kullanicilar.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #9ca3af;">Henüz kayıtlı personel yok.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: #9ca3af;">Henüz kayıtlı personel yok.</td></tr>';
         return;
     }
 
     kullanicilar.forEach((user, index) => {
-        // Tasarıma uygun rozetler (Badge)
         const roleText = user.role === 'admin' ? 'Sistem Yöneticisi' : 'Standart Geçiş';
-        const statusBadge = user.isActive 
-            ? '<span class="badge badge-success">Aktif</span>' 
+        const hasFace = Array.isArray(user.faceDescriptor) && user.faceDescriptor.length > 0;
+        const faceBadge = hasFace
+            ? '<span class="badge badge-success">Kayıtlı</span>'
+            : '<span class="badge badge-warning">Tanımlanmamış</span>';
+        const statusBadge = user.isActive
+            ? '<span class="badge badge-success">Aktif</span>'
             : '<span class="badge badge-danger">Askıda</span>';
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td>#${String(index + 1).padStart(3, '0')}</td>
-            <td>${user.fullName}</td>
-            <td>${user.email}</td>
+            <td>${escapeHtml(user.fullName)}</td>
+            <td>${escapeHtml(user.email)}</td>
             <td>${roleText}</td>
+            <td>${faceBadge}</td>
             <td>${statusBadge}</td>
             <td>
-                <button class="action-btn text-warning" onclick="durumDegistir('${user._id}')">${user.isActive ? 'Askıya Al' : 'Aktifleştir'}</button>
-                <button class="action-btn text-danger" onclick="kullaniciSil('${user._id}')">Sil</button>
+                <button type="button" class="action-btn" style="color: #3b82f6;" data-action="scan-face" data-id="${user._id}" data-name="${escapeHtml(user.fullName)}">Yüz Tanımla</button>
+                <button type="button" class="action-btn text-warning" data-action="toggle-status" data-id="${user._id}">${user.isActive ? 'Askıya Al' : 'Aktifleştir'}</button>
+                <button type="button" class="action-btn text-danger" data-action="delete" data-id="${user._id}">Sil</button>
             </td>
         `;
         tbody.appendChild(tr);
     });
 }
 
-// --- 2. YENİ KULLANICI EKLEME (POST) ---
+// --- 2. YENİ KULLANICI EKLEME (POST + Yüz Vektörü Varsa PUT) ---
 async function yeniKullaniciEkle(e) {
-    e.preventDefault(); // Sayfa yenilenmesini engelle
+    e.preventDefault();
 
     const fullNameInput = document.getElementById('fullName');
     const emailInput = document.getElementById('email');
     const roleSelect = document.getElementById('role');
+    const badge = document.getElementById('faceScanBadge');
     const submitBtn = e.target.querySelector('button[type="submit"]');
 
     const fullName = fullNameInput.value.trim();
     const email = emailInput.value.trim();
-    // Seçilen değere göre Backend'in anladığı 'admin' veya 'standard' kelimesini belirliyoruz
     const roleValue = roleSelect.value === 'Sistem Yöneticisi (Admin)' ? 'admin' : 'standard';
 
     const token = localStorage.getItem('adminToken');
-    if (!token) return alert("Oturum bulunamadı!");
+    if (!token) return alert('Oturum bulunamadı!');
 
-    // Butonu tıklandığında "Kaydediliyor..." yapalım ki adam 2 kere basmasın
     const originalBtnText = submitBtn.textContent;
     submitBtn.textContent = 'Kaydediliyor...';
     submitBtn.disabled = true;
 
     try {
-        const response = await fetch('http://localhost:5001/api/users', {
+        const response = await fetch(`${API_BASE}/api/users`, {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${token}`,
@@ -107,30 +311,49 @@ async function yeniKullaniciEkle(e) {
 
         const data = await response.json();
 
-        if (data.success) {
-            // Formu boşalt ve tabloyu yeniden çek (Böylece anında ekranda belirir)
-            e.target.reset();
-            kullanicilariGetir();
-        } else {
-            alert('Hata: ' + data.message); // Örn: Bu e-posta zaten kullanımda
+        if (!response.ok || !data.success) {
+            alert('Hata: ' + (data.message || 'Kullanıcı oluşturulamadı.'));
+            return;
         }
+
+        if (pendingFaceDescriptor && data.data && data.data._id) {
+            const faceResp = await fetch(`${API_BASE}/api/users/${data.data._id}/face`, {
+                method: 'PUT',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ faceDescriptor: pendingFaceDescriptor })
+            });
+            const faceData = await faceResp.json();
+            if (!faceResp.ok || !faceData.success) {
+                alert('Kullanıcı eklendi ancak yüz verisi kaydedilemedi: ' + (faceData.message || 'Bilinmeyen hata'));
+            }
+        }
+
+        pendingFaceDescriptor = null;
+        if (badge) {
+            badge.textContent = 'Yüz verisi henüz taranmadı';
+            badge.style.color = '#9ca3af';
+        }
+        e.target.reset();
+        kullanicilariGetir();
     } catch (error) {
-        console.error("Kayıt işlemi başarısız:", error);
-        alert("Sunucu ile iletişim kurulamadı.");
+        console.error('Kayıt işlemi başarısız:', error);
+        alert('Sunucu ile iletişim kurulamadı.');
     } finally {
-        // İşlem bitince butonu eski haline getir
         submitBtn.textContent = originalBtnText;
         submitBtn.disabled = false;
     }
 }
 
 // --- 3. KULLANICIYI ASKIYA AL / AKTİFLEŞTİR (PUT) ---
-window.durumDegistir = async function(id) {
+async function durumDegistir(id) {
     const token = localStorage.getItem('adminToken');
     if (!token) return;
 
     try {
-        const response = await fetch(`http://localhost:5001/api/users/${id}/toggle-status`, {
+        const response = await fetch(`${API_BASE}/api/users/${id}/toggle-status`, {
             method: 'PUT',
             headers: {
                 'Authorization': `Bearer ${token}`
@@ -140,28 +363,26 @@ window.durumDegistir = async function(id) {
         const data = await response.json();
 
         if (data.success) {
-            // Başarılıysa tabloyu yenile ki rozet anında "Askıda" veya "Aktif" olarak değişsin
             kullanicilariGetir();
         } else {
-            alert("İşlem başarısız: " + data.message);
+            alert('İşlem başarısız: ' + data.message);
         }
     } catch (error) {
-        console.error("Durum değiştirme hatası:", error);
-        alert("Sunucuyla iletişim kurulamadı.");
+        console.error('Durum değiştirme hatası:', error);
+        alert('Sunucuyla iletişim kurulamadı.');
     }
 }
 
 // --- 4. KULLANICIYI SİL (DELETE) ---
-window.kullaniciSil = async function(id) {
-    // Silmeden önce yanlış tıklamalara karşı bir onay isteyelim
-    const onay = confirm("Bu yetkiliyi sistemden kalıcı olarak silmek istediğinize emin misiniz?");
+async function kullaniciSil(id) {
+    const onay = confirm('Bu yetkiliyi sistemden kalıcı olarak silmek istediğinize emin misiniz?');
     if (!onay) return;
 
     const token = localStorage.getItem('adminToken');
     if (!token) return;
 
     try {
-        const response = await fetch(`http://localhost:5001/api/users/${id}`, {
+        const response = await fetch(`${API_BASE}/api/users/${id}`, {
             method: 'DELETE',
             headers: {
                 'Authorization': `Bearer ${token}`
@@ -171,13 +392,12 @@ window.kullaniciSil = async function(id) {
         const data = await response.json();
 
         if (data.success) {
-            // Başarılıysa tabloyu yenile ki kişi listeden kaybolsun
             kullanicilariGetir();
         } else {
-            alert("Silme işlemi başarısız: " + data.message);
+            alert('Silme işlemi başarısız: ' + data.message);
         }
     } catch (error) {
-        console.error("Silme hatası:", error);
-        alert("Sunucuyla iletişim kurulamadı.");
+        console.error('Silme hatası:', error);
+        alert('Sunucuyla iletişim kurulamadı.');
     }
 }

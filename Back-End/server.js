@@ -45,7 +45,7 @@ app.use('/api/otp', otpRoutes);
 app.use('/api/settings', settingRoutes);
 app.use('/api/users', userRoutes);
 
-// Tarayıcı kamerasından gelen kareyi Python eşleştirme servisine (5002) ileten köprü rota
+// Ana sayfa kamerasından gelen kareyi Python eşleştirme servisine (5002) iletir
 app.post('/api/camera/match', async (req, res) => {
     try {
         const response = await fetch('http://127.0.0.1:5002/match', {
@@ -58,7 +58,25 @@ app.post('/api/camera/match', async (req, res) => {
     } catch (err) {
         return res.status(503).json({
             matched: false,
-            error: 'Python yüz tanıma servisine ulaşılamadı.'
+            error: 'Python eşleştirme servisine (5002) ulaşılamadı.'
+        });
+    }
+});
+
+// Admin panelinden yeni yüz kaydı için kareyi Python /extract servisine iletir
+app.post('/api/camera/extract', async (req, res) => {
+    try {
+        const response = await fetch('http://127.0.0.1:5002/extract', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image: req.body?.image })
+        });
+        const data = await response.json();
+        return res.status(response.status).json(data);
+    } catch (err) {
+        return res.status(503).json({
+            success: false,
+            message: 'Python yüz tanıma servisine (5002) ulaşılamadı.'
         });
     }
 });

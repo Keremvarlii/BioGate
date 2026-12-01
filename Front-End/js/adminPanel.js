@@ -15,7 +15,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function setupAdminSocketListener() {
     if (typeof window.io === 'undefined') return;
 
-    const socket = window.socket || window.io('http://localhost:5001');
+    const socket = window.socket || window.io('http://127.0.0.1:5001');
     window.socket = socket;
 
     socket.on('new_log_created', () => {
@@ -32,7 +32,7 @@ async function fetchLogs() {
     tableBody.innerHTML = '<tr><td colspan="5" style="text-align: center;">Loglar yükleniyor...</td></tr>';
 
     try {
-        const response = await fetch('http://localhost:5001/api/logs', {
+        const response = await fetch('http://127.0.0.1:5001/api/logs', {
             method: 'GET',
             headers: {
                 'Authorization': `Bearer ${token}`,

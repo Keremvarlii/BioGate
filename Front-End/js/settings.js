@@ -14,7 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // 1. Ayarları Veritabanından Çek
     async function loadSettings() {
         try {
-            const response = await fetch('http://localhost:5001/api/settings', {
+            const response = await fetch('http://127.0.0.1:5001/api/settings', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             const data = await response.json();
@@ -38,7 +38,7 @@ document.addEventListener('DOMContentLoaded', () => {
         saveMessage.style.color = "#9ca3af";
 
         try {
-            const response = await fetch('http://localhost:5001/api/settings', {
+            const response = await fetch('http://127.0.0.1:5001/api/settings', {
                 method: 'PUT',
                 headers: { 
                     'Authorization': `Bearer ${token}`,
@@ -73,7 +73,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!confirm(confirmMsg)) return;
 
         try {
-            const response = await fetch('http://localhost:5001/api/settings', {
+            const response = await fetch('http://127.0.0.1:5001/api/settings', {
                 method: 'PUT',
                 headers: { 
                     'Authorization': `Bearer ${token}`,

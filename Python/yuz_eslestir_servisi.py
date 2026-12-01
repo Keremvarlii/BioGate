@@ -12,12 +12,13 @@ API_BASE = "http://127.0.0.1:5001"
 SOCKET_URL = "http://localhost:5001"
 ADMIN_EMAIL = "keremvarli1@gmail.com"
 ADMIN_PASS = "admin123"
-THRESHOLD = 0.40
+DEFAULT_THRESHOLD = 0.55
 COOLDOWN_SEC = 5.0
 
 app = Flask(__name__)
 sio = socketio.Client()
 cached_users = []
+current_threshold = DEFAULT_THRESHOLD
 last_emit_time = 0.0
 
 
@@ -34,7 +35,7 @@ def cosine_distance(vec_a, vec_b):
 
 
 def kullanicilari_yukle():
-    global cached_users
+    global cached_users, current_threshold
     login_resp = requests.post(
         f"{API_BASE}/api/auth/admin-login",
         json={"email": ADMIN_EMAIL, "password": ADMIN_PASS},
@@ -42,10 +43,11 @@ def kullanicilari_yukle():
     )
     login_resp.raise_for_status()
     token = login_resp.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
 
     users_resp = requests.get(
         f"{API_BASE}/api/users",
-        headers={"Authorization": f"Bearer {token}"},
+        headers=headers,
         timeout=10,
     )
     users_resp.raise_for_status()
@@ -56,7 +58,35 @@ def kullanicilari_yukle():
         if len(u.get("faceDescriptor") or []) > 0
         and any(abs(x) > 1e-9 for x in u.get("faceDescriptor"))
     ]
-    print(f"✓ {len(cached_users)} adet kayıtlı yüz profili yüklendi.")
+    print(f"✓ {len(cached_users)} adet kayıtlı yüz profili yüklendi:")
+    for u in cached_users:
+        print(f"   - {u.get('fullName')} <{u.get('email')}> | aktif: {u.get('isActive')} | vektör: {len(u.get('faceDescriptor') or [])}")
+
+    try:
+        settings_resp = requests.get(f"{API_BASE}/api/settings", headers=headers, timeout=5)
+        if settings_resp.ok:
+            s_data = settings_resp.json().get("data") or {}
+            pct = s_data.get("faceRecognitionThreshold")
+            if isinstance(pct, (int, float)) and 50 <= pct <= 99:
+                # %90 -> 0.55 | %95 -> 0.525 | %80 -> 0.60
+                current_threshold = round(1.0 - (float(pct) / 200.0), 4)
+    except Exception:
+        current_threshold = DEFAULT_THRESHOLD
+
+    print(f"✓ Aktif kosinüs eşiği (THRESHOLD): {current_threshold}")
+
+
+@app.route("/reload-users", methods=["POST"])
+def reload_users():
+    try:
+        kullanicilari_yukle()
+        return jsonify({
+            "success": True,
+            "count": len(cached_users),
+            "threshold": current_threshold,
+        })
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
 
 
 def frame_from_base64(data_url):
@@ -67,6 +97,42 @@ def frame_from_base64(data_url):
     img_bytes = base64.b64decode(encoded)
     np_arr = np.frombuffer(img_bytes, np.uint8)
     return cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+
+
+# Admin panelinden yeni yüz kaydı için vektör çıkarma ucu
+@app.route("/extract", methods=["POST"])
+def extract_face():
+    body = request.get_json(silent=True) or {}
+    image_b64 = body.get("image")
+    if not image_b64:
+        return jsonify({"success": False, "message": "Görüntü verisi eksik."}), 400
+
+    frame = frame_from_base64(image_b64)
+    if frame is None:
+        return jsonify({"success": False, "message": "Görüntü çözümlenemedi."}), 400
+
+    try:
+        reps = DeepFace.represent(
+            img_path=frame,
+            model_name="VGG-Face",
+            enforce_detection=True,
+            detector_backend="opencv",
+        )
+        descriptor = reps[0]["embedding"]
+        if not descriptor or not any(abs(x) > 1e-9 for x in descriptor):
+            return jsonify({"success": False, "message": "Geçersiz yüz vektörü üretildi, tekrar deneyin."}), 400
+
+        print(f"✓ Yeni yüz vektörü çıkarıldı (boyut: {len(descriptor)})")
+        return jsonify({
+            "success": True,
+            "faceDescriptor": descriptor,
+            "message": "Yüz vektörü başarıyla çıkarıldı."
+        })
+    except ValueError:
+        return jsonify({"success": False, "message": "Kamerada net yüz algılanamadı. Işığa dönüp tekrar deneyin."}), 400
+    except Exception as e:
+        print("✗ Yüz çıkarma hatası:", e)
+        return jsonify({"success": False, "message": "Yüz işlenirken hata oluştu: " + str(e)}), 500
 
 
 @app.route("/match", methods=["POST"])
@@ -105,7 +171,19 @@ def match_face():
                 best_dist = dist
                 best_user = u
 
-        if best_user and best_dist <= THRESHOLD:
+        aday_ad = best_user.get("fullName") if best_user else "Yok"
+        aday_mail = best_user.get("email") if best_user else "-"
+        print(f"• En yakın aday: {aday_ad} ({aday_mail}) | mesafe: {best_dist:.4f} | eşik: {current_threshold}")
+
+        if best_user and best_dist <= current_threshold:
+            if not best_user.get("isActive", True):
+                print(f"⚠ Askıya alınmış kullanıcı engellendi: {best_user['fullName']}")
+                return jsonify({
+                    "matched": False,
+                    "reason": "suspended",
+                    "message": "Hesabınız askıya alınmış, geçiş izniniz yok."
+                })
+
             now = time.time()
             payload = {
                 "email": best_user["email"],
@@ -116,6 +194,7 @@ def match_face():
                 sio.emit("python_face_detected", payload)
                 last_emit_time = now
 
+            print(f"✓ EŞLEŞTİ: {best_user['fullName']} ({best_user['email']}) | mesafe: {best_dist:.4f}")
             return jsonify({
                 "matched": True,
                 "email": best_user["email"],
@@ -126,10 +205,13 @@ def match_face():
         return jsonify({
             "matched": False,
             "distance": round(best_dist, 4) if best_user else None,
+            "threshold": current_threshold,
         })
     except ValueError:
+        print("• Yüz algılanamadı (no_face)")
         return jsonify({"matched": False, "reason": "no_face"})
     except Exception as e:
+        print("✗ Eşleştirme hatası:", e)
         return jsonify({"matched": False, "error": str(e)}), 500
 
 

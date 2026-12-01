@@ -43,11 +43,11 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label>Ad Soyad</label>
-                            <input type="text" id="fullName" placeholder="Örn: Bekir Yılmaz">
+                            <input type="text" id="fullName" placeholder="Örn: Bekir Yılmaz" required>
                         </div>
                         <div class="form-group">
                             <label>E-Posta Adresi (OTP Gönderimi İçin)</label>
-                            <input type="email" id="email" placeholder="ornek@sirket.com">
+                            <input type="email" id="email" placeholder="ornek@sirket.com" required>
                         </div>
                         <div class="form-group">
                             <label>Yetki Rolü</label>
@@ -57,8 +57,29 @@
                             </select>
                         </div>
                     </div>
-                    <div class="form-actions">
-                        <button type="button" class="btn-secondary">Kameradan Yüz Tara</button>
+
+                    <!-- Tarayıcı Kamerası ile Yüz Tarama Paneli -->
+                    <div id="enrollCameraBox" style="display: none; background: #18181b; border: 1px solid #3f3f46; border-radius: 12px; padding: 16px; margin-top: 8px;">
+                        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+                            <strong id="enrollTargetLabel" style="font-size: 0.9rem; color: #ffffff;">Yeni Kullanıcı Yüz Taraması</strong>
+                            <button type="button" id="closeEnrollCameraBtn" class="action-btn text-danger" style="margin: 0;">Kamerayı Kapat</button>
+                        </div>
+                        <div style="display: flex; gap: 20px; align-items: center; flex-wrap: wrap;">
+                            <video id="enrollVideo" autoplay playsinline muted width="320" height="240" style="border-radius: 8px; background: #000; border: 1px solid #27272a;"></video>
+                            <canvas id="enrollCanvas" width="320" height="240" style="display: none;"></canvas>
+                            <div style="flex: 1; min-width: 220px;">
+                                <p style="font-size: 0.85rem; color: #9ca3af; margin-bottom: 12px; line-height: 1.5;">
+                                    Kameraya düz ve aydınlık bir açıyla bakın, ardından aşağıdaki butona basarak yüz vektörünü yakalayın.
+                                </p>
+                                <button type="button" id="captureFaceBtn" class="btn-primary" style="padding: 10px 18px;">Fotoğraf Çek ve Yüzü Oku</button>
+                                <p id="enrollStatus" style="margin-top: 10px; font-size: 0.85rem; font-weight: 500; color: #9ca3af;"></p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-actions" style="align-items: center;">
+                        <span id="faceScanBadge" style="margin-right: auto; font-size: 0.85rem; color: #9ca3af;">Yüz verisi henüz taranmadı</span>
+                        <button type="button" id="scanFaceBtn" class="btn-secondary">Kameradan Yüz Tara</button>
                         <button type="submit" class="btn-primary">Kullanıcıyı Kaydet</button>
                     </div>
                 </form>
@@ -76,32 +97,14 @@
                             <th>Ad Soyad</th>
                             <th>E-Posta</th>
                             <th>Rol</th>
+                            <th>Yüz Verisi</th>
                             <th>Durum</th>
                             <th>İşlemler</th>
                         </tr>
                     </thead>
                     <tbody>
                         <tr>
-                            <td>#001</td>
-                            <td>Abdül Kerem Varlı</td>
-                            <td>kerem@sirket.com</td>
-                            <td>Sistem Yöneticisi</td>
-                            <td><span class="badge badge-success">Aktif</span></td>
-                            <td>
-                                <button class="action-btn text-warning">Askıya Al</button>
-                                <button class="action-btn text-danger">Sil</button>
-                            </td>
-                        </tr>
-                        <tr>
-                            <td>#002</td>
-                            <td>Bekir</td>
-                            <td>bekir@sirket.com</td>
-                            <td>Standart Geçiş</td>
-                            <td><span class="badge badge-success">Aktif</span></td>
-                            <td>
-                                <button class="action-btn text-warning">Askıya Al</button>
-                                <button class="action-btn text-danger">Sil</button>
-                            </td>
+                            <td colspan="7" style="text-align: center;">Kullanıcılar yükleniyor...</td>
                         </tr>
                     </tbody>
                 </table>
